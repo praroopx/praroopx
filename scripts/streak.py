@@ -4,7 +4,7 @@ Run: GITHUB_TOKEN=... python scripts/streak.py praroopx
 Check: python scripts/streak.py --test
 """
 import json, os, sys, urllib.request
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 
 ROOT = Path(__file__).parent.parent
@@ -14,11 +14,12 @@ BLACK, WALL, UNLIT, LAVENDER, WHITE, GREY = "#121118", "#1f1d28", "#302d3d", "#b
 
 
 def fetch(login):
-    query = """query($login:String!){user(login:$login){contributionsCollection{
+    query = """query($login:String!,$to:DateTime!){user(login:$login){contributionsCollection(to:$to){
       contributionCalendar{weeks{contributionDays{date contributionCount}}}}}}"""
+    # "to" is today in $TZ: without it GitHub Actions stops at the UTC day and misses mornings in India.
     req = urllib.request.Request(
         "https://api.github.com/graphql",
-        json.dumps({"query": query, "variables": {"login": login}}).encode(),
+        json.dumps({"query": query, "variables": {"login": login, "to": f"{date.today()}T23:59:59Z"}}).encode(),
         {"Authorization": f"Bearer {os.environ['GITHUB_TOKEN']}"},
     )
     with urllib.request.urlopen(req, timeout=30) as res:
@@ -26,7 +27,14 @@ def fetch(login):
     if body.get("errors"):
         sys.exit(f"GitHub API error: {body['errors']}")
     weeks = body["data"]["user"]["contributionsCollection"]["contributionCalendar"]["weeks"]
-    return [(d["date"], d["contributionCount"]) for w in weeks for d in w["contributionDays"]]
+    return from_sunday([(d["date"], d["contributionCount"]) for w in weeks for d in w["contributionDays"]])
+
+
+def from_sunday(days):
+    """Pad the front so every run of 7 days is one calendar week."""
+    start = date.fromisoformat(days[0][0])
+    lead = (start.weekday() + 1) % 7
+    return [((start - timedelta(k)).isoformat(), 0) for k in range(lead, 0, -1)] + days
 
 
 def streaks(counts):
@@ -121,6 +129,8 @@ def test():
     assert streaks([1, 1, 0, 0]) == ((0, 0), (0, 2)), "a full missed day ends it"
     for counts in ([0], [1], [0, 3, 0, 0]):
         render([(f"2026-01-0{i + 1}", n) for i, n in enumerate(counts)])
+    assert from_sunday([("2026-01-04", 1)]) == [("2026-01-04", 1)]
+    assert from_sunday([("2026-01-06", 1)])[0] == ("2026-01-04", 0)
     year = [(date.fromordinal(date(2026, 1, 4).toordinal() + i).isoformat(), 1) for i in range(371)]
     edges = [float(p.split('"')[0]) for p in render(year).split('<rect x="')[1:]]
     assert max(edges) < W - PAD, "a full year of windows fits the panel"

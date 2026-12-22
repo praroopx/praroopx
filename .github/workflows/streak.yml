@@ -17,6 +17,7 @@ jobs:
       - run: python3 scripts/streak.py "$GITHUB_REPOSITORY_OWNER"
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          TZ: Asia/Kolkata
       - run: |
           git diff --quiet assets && exit 0
           git config user.name "github-actions[bot]"
